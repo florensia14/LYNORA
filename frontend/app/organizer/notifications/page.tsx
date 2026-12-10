@@ -154,6 +154,17 @@ export default function OrganizerNotificationsPage() {
 
   useEffect(() => {
     void loadNotifications();
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void loadNotifications();
+    }, 15000);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") void loadNotifications();
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
   }, [loadNotifications]);
 
   const unreadCount = useMemo(

@@ -4,6 +4,92 @@ const crypto = require("crypto");
 const { deliverOrderEtickets } = require("../services/eticketEmailService");
 const { createNotification } = require("../services/notificationService");
 
+// Prevent duplicate in-app notifications when Midtrans retries callbacks.
+async function createNotificationOnce(payload) {
+  const userId = Number(payload.userId);
+  if (!Number.isSafeInteger(userId) || userId <= 0) return null;
+  const [existing] = await db.execute(
+    `SELECT id FROM notifications WHERE user_id = ? AND title = ? AND message = ? LIMIT 1`,
+    [userId, String(payload.title), String(payload.message)]
+  );
+  if (existing.length) return existing[0].id;
+  return createNotification(payload);
+}
+
+async function getOrderEvents(orderId) {
+  const [rows] = await db.execute(
+    `SELECT DISTINCT e.id, e.name, e.organizer_id
+     FROM order_items oi
+     JOIN ticket_categories tc ON tc.id = oi.ticket_category_id
+     JOIN events e ON e.id = tc.event_id
+     WHERE oi.order_id = ?`, [orderId]
+  );
+  return rows;
+}
+
+async function notifyOrderPaymentSuccess(orderId, order) {
+  const events = await getOrderEvents(orderId);
+  await createNotificationOnce({
+    userId: order.customer_id, eventId: events[0]?.id ?? null,
+    title: "Payment Successful",
+    message: `Payment for order ${order.order_code} was successful. Your e-ticket is being prepared.`,
+    type: "payment",
+  });
+
+  const [[ticketCount]] = await db.execute(
+    `SELECT COUNT(t.id) AS total FROM tickets t
+     JOIN order_items oi ON oi.id = t.order_item_id
+     WHERE oi.order_id = ? AND t.status = 'valid'`, [orderId]
+  );
+  if (Number(ticketCount?.total || 0) > 0) {
+    await createNotificationOnce({
+      userId: order.customer_id, eventId: events[0]?.id ?? null,
+      title: "Your E-Ticket Is Ready",
+      message: `Your e-ticket for order ${order.order_code} is ready. Open My Tickets to view your ticket and QR code.`,
+      type: "ticket",
+    });
+  }
+
+  for (const event of events) {
+    await createNotificationOnce({
+      userId: event.organizer_id, eventId: event.id,
+      title: "Ticket Payment Received",
+      message: `An order for ${event.name} has been paid successfully.`,
+      type: "payment",
+    });
+  }
+  const [admins] = await db.execute(
+    `SELECT id FROM users WHERE role = 'super_admin' AND is_active = 1`
+  );
+  for (const admin of admins) {
+    await createNotificationOnce({
+      userId: admin.id, eventId: events[0]?.id ?? null,
+      title: "Payment Received",
+      message: `Order ${order.order_code} has been paid successfully.`,
+      type: "payment",
+    });
+  }
+}
+
+async function notifyOrderRefunded(orderId, order) {
+  const events = await getOrderEvents(orderId);
+  await createNotificationOnce({
+    userId: order.customer_id,
+    title: "Refund Processed",
+    message: `The refund for order ${order.order_code} has been confirmed by the payment provider.`,
+    type: "payment",
+  });
+  for (const event of events) {
+    await createNotificationOnce({
+      userId: event.organizer_id, eventId: event.id,
+      title: "Order Refunded",
+      message: `An order for ${event.name} has been refunded.`,
+      type: "payment",
+    });
+  }
+}
+
+
 const {
   verifyMidtransSignature,
 } = require("../utils/midtransSignature");
@@ -577,58 +663,10 @@ async function handleMidtransWebhook(req, res) {
     await connection.commit();
     transactionStarted = false;
 
-    // Notify customer and event organizer only after the payment state is committed.
+    // Persist role-specific notifications only after payment/tickets are committed.
     try {
-      if (paymentStatus === "success" && !paymentAlreadySuccessful) {
-        await createNotification({
-          userId: order.customer_id,
-          eventId: null,
-          title: "Payment successful",
-          message: `Payment for order ${order.order_code} was successful. Your e-ticket is being prepared.`,
-          type: "payment",
-        });
-        const [eventRows] = await db.execute(
-          `SELECT DISTINCT e.id, e.name, e.organizer_id
-           FROM order_items oi
-           JOIN ticket_categories tc ON tc.id = oi.ticket_category_id
-           JOIN events e ON e.id = tc.event_id
-           WHERE oi.order_id = ?`,
-          [order.id]
-        );
-        for (const event of eventRows) {
-          await createNotification({
-            userId: event.organizer_id,
-            eventId: event.id,
-            title: "Ticket payment received",
-            message: `An order for ${event.name} has been paid successfully.`,
-            type: "payment",
-          });
-        }
-      } else if (paymentStatus === "refunded") {
-        await createNotification({
-          userId: order.customer_id,
-          title: "Refund processed",
-          message: `The refund for order ${order.order_code} has been confirmed by the payment provider.`,
-          type: "payment",
-        });
-        const [eventRows] = await db.execute(
-          `SELECT DISTINCT e.id, e.name, e.organizer_id
-           FROM order_items oi
-           JOIN ticket_categories tc ON tc.id = oi.ticket_category_id
-           JOIN events e ON e.id = tc.event_id
-           WHERE oi.order_id = ?`,
-          [order.id]
-        );
-        for (const event of eventRows) {
-          await createNotification({
-            userId: event.organizer_id,
-            eventId: event.id,
-            title: "Order refunded",
-            message: `An order for ${event.name} has been refunded.`,
-            type: "payment",
-          });
-        }
-      }
+      if (paymentStatus === "success") await notifyOrderPaymentSuccess(order.id, order);
+      else if (paymentStatus === "refunded") await notifyOrderRefunded(order.id, order);
     } catch (notificationError) {
       console.error("Payment notification error:", notificationError.message);
     }
@@ -778,6 +816,12 @@ async function checkPaymentStatus(req, res) {
 
      await connection.commit();
       transactionStarted = false;
+
+      try {
+        await notifyOrderPaymentSuccess(orderId, order);
+      } catch (notificationError) {
+        console.error("[payment-status] Notification error:", notificationError.message);
+      }
 
       try {
         await deliverOrderEtickets(orderId);
@@ -1060,6 +1104,11 @@ async function checkPaymentStatus(req, res) {
     transactionStarted = false;
 
     if (paymentStatus === "success") {
+      try {
+        await notifyOrderPaymentSuccess(orderId, order);
+      } catch (notificationError) {
+        console.error("[payment-status] Notification error:", notificationError.message);
+      }
       try {
         await deliverOrderEtickets(orderId);
       } catch (emailError) {

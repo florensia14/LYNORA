@@ -88,12 +88,14 @@ async function customerApi<T>(path: string, options: RequestInit = {}): Promise<
 function mapNotificationType(type: string): NotificationKind {
   switch (type) {
     case "ticket":
+    case "ticket_issued":
       return "ticket";
     case "payment":
       return "system";
     case "schedule":
     case "cancellation":
       return "reminder";
+    case "account":
     case "announcement":
     default:
       return "promo";
@@ -296,7 +298,7 @@ function NotificationAction({
     },
     system: {
       label: "View Transaction",
-      href: "/customer/my-orders",
+      href: "/customer/orders",
     },
   };
 
@@ -867,8 +869,17 @@ export default function NotificationsPage() {
     }
 
     loadNotifications();
+    const refreshTimer = window.setInterval(() => {
+      if (document.visibilityState === "visible") loadNotifications();
+    }, 15000);
+    const refreshOnFocus = () => {
+      if (document.visibilityState === "visible") loadNotifications();
+    };
+    document.addEventListener("visibilitychange", refreshOnFocus);
     return () => {
       active = false;
+      window.clearInterval(refreshTimer);
+      document.removeEventListener("visibilitychange", refreshOnFocus);
     };
   }, []);
 

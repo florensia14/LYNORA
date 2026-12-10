@@ -10,7 +10,7 @@ import CustomerShell from "@/components/layout/CustomerShell";
 
 import { fetchConcertById, fetchConcerts } from "@/lib/api";
 
-import { imageUrl, type Concert } from "@/lib/customer";
+import { API_URL, imageUrl, type Concert } from "@/lib/customer";
 
 type Artist = {
 
@@ -79,8 +79,6 @@ type ConcertDetail = Concert & {
 };
 
 const FALLBACK_POSTER = "/images/hero/blackpink.jpg";
-
-const WISHLIST_KEY = "lynora_wishlist";
 
 const WISHLIST_EVENT = "lynora:wishlist-updated";
 
@@ -175,30 +173,41 @@ function dateTime(value?: string) {
 
 }
 
-function readWishlist(): Concert[] {
+type WishlistApiResponse = {
+  wishlists?: { event_id?: number | string; id?: number | string }[];
+  message?: string;
+};
 
-  try {
+async function fetchWishlistIds(): Promise<string[]> {
+  const token = localStorage.getItem("token");
+  if (!token) return [];
 
-    const value = JSON.parse(localStorage.getItem(WISHLIST_KEY) || "[]");
+  const response = await fetch(`${API_URL}/wishlist`, {
+    method: "GET",
+    headers: {
+      Accept: "application/json",
+      Authorization: `Bearer ${token}`,
+    },
+    cache: "no-store",
+  });
 
-    return Array.isArray(value)
+  const payload = (await response.json().catch(() => null)) as WishlistApiResponse | null;
 
-      ? value.filter(
-
-        (item): item is Concert =>
-
-          Boolean(item) && typeof item === "object" && "id" in item,
-
-      )
-
-      : [];
-
-  } catch {
-
-    return [];
-
+  if (response.status === 401 || response.status === 403) {
+    localStorage.removeItem("token");
+    localStorage.removeItem("user");
+    throw new Error("Your session has expired. Please log in again.");
   }
 
+  if (!response.ok) {
+    throw new Error(payload?.message || "Failed to sync wishlist.");
+  }
+
+  return Array.isArray(payload?.wishlists)
+    ? payload.wishlists
+        .map((item) => String(item.event_id ?? item.id ?? ""))
+        .filter(Boolean)
+    : [];
 }
 
 function SectionHeading({ children }: { children: React.ReactNode }) {
@@ -370,27 +379,31 @@ export default function EventDetailPage() {
   }, [eventId]);
 
   useEffect(() => {
+    let mounted = true;
 
-    const sync = () => {
-
-      setWishlisted(readWishlist().some((item) => String(item.id) === eventId));
-
+    const syncWishlist = async () => {
+      try {
+        const ids = await fetchWishlistIds();
+        if (mounted) setWishlisted(ids.includes(eventId));
+      } catch (syncError) {
+        console.error("Failed to sync event wishlist:", syncError);
+        if (mounted) setWishlisted(false);
+      }
     };
 
-    sync();
+    const handleWishlistUpdate = () => {
+      void syncWishlist();
+    };
 
-    window.addEventListener("storage", sync);
-
-    window.addEventListener(WISHLIST_EVENT, sync);
+    void syncWishlist();
+    window.addEventListener("storage", handleWishlistUpdate);
+    window.addEventListener(WISHLIST_EVENT, handleWishlistUpdate);
 
     return () => {
-
-      window.removeEventListener("storage", sync);
-
-      window.removeEventListener(WISHLIST_EVENT, sync);
-
+      mounted = false;
+      window.removeEventListener("storage", handleWishlistUpdate);
+      window.removeEventListener(WISHLIST_EVENT, handleWishlistUpdate);
     };
-
   }, [eventId]);
 
   const tickets = useMemo<TicketCategory[]>(
@@ -405,36 +418,55 @@ export default function EventDetailPage() {
 
   const totalPrice = (currentTicket?.price || 0) * quantity;
 
-  function toggleWishlist() {
-
+  async function toggleWishlist() {
     if (!concert) return;
 
-    const items = readWishlist();
+    const token = localStorage.getItem("token");
+    if (!token) {
+      window.alert("Please log in to use your wishlist.");
+      router.push("/login");
+      return;
+    }
 
-    const exists = items.some((item) => String(item.id) === String(concert.id));
+    const shouldAdd = !wishlisted;
 
-    const next = exists
+    try {
+      const response = await fetch(`${API_URL}/wishlist/${concert.id}`, {
+        method: shouldAdd ? "POST" : "DELETE",
+        headers: {
+          Accept: "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+      });
 
-      ? items.filter((item) => String(item.id) !== String(concert.id))
+      const payload = (await response.json().catch(() => null)) as { message?: string } | null;
 
-      : [...items, concert];
+      if (response.status === 401 || response.status === 403) {
+        localStorage.removeItem("token");
+        localStorage.removeItem("user");
+        router.push("/login");
+        return;
+      }
 
-    localStorage.setItem(WISHLIST_KEY, JSON.stringify(next));
+      if (!response.ok) {
+        throw new Error(payload?.message || "Unable to update wishlist.");
+      }
 
-    setWishlisted(!exists);
-
-    window.dispatchEvent(new Event(WISHLIST_EVENT));
-
-    window.alert(
-
-      exists
-
-        ? "Concert has been removed from your wishlist."
-
-        : "Concert has been added to your wishlist.",
-
-    );
-
+      setWishlisted(shouldAdd);
+      window.dispatchEvent(new CustomEvent(WISHLIST_EVENT));
+      window.alert(
+        shouldAdd
+          ? "Concert has been added to your wishlist."
+          : "Concert has been removed from your wishlist.",
+      );
+    } catch (wishlistError) {
+      console.error("Failed to update wishlist:", wishlistError);
+      window.alert(
+        wishlistError instanceof Error
+          ? wishlistError.message
+          : "Unable to update wishlist. Please try again.",
+      );
+    }
   }
 
   if (loading) {
@@ -493,7 +525,6 @@ export default function EventDetailPage() {
 
   const artists = concert.artists ?? [];
 
-  const schedule = concert.schedule ?? [];
 
   const eventEnded = isConcertEnded(concert);
 
@@ -841,25 +872,28 @@ export default function EventDetailPage() {
 
                 </Panel>
 
-                <Panel>
+                <Panel className="sm:p-6">
 
-                  <SectionHeading>Event schedule</SectionHeading>
+                  <h3 className="mb-5 text-lg font-black text-white sm:text-2xl">
+                    Event schedule · both nights
+                  </h3>
 
-                  <div className="divide-y divide-white/10">
+                  <div className="divide-y divide-white/20">
 
-                    {schedule.map((item, index) => (
+                    {[
+                      { time: "4:00 PM", description: "Gates open and merch booths start" },
+                      { time: "6:30 PM", description: "Entry for Floor and Lower Tribune closes" },
+                      { time: "7:30 PM", description: "Show starts" },
+                      { time: "~10:00 PM", description: "Show ends and staggered exit begins" },
+                    ].map((item) => (
 
-                      <div key={`${item.time || "time"}-${index}`} className="grid grid-cols-[88px_minmax(0,1fr)] gap-3 py-3 first:pt-0 last:pb-0 sm:grid-cols-[110px_minmax(0,1fr)]">
+                      <div key={item.time} className="grid grid-cols-[105px_minmax(0,1fr)] items-center gap-3 py-4 sm:grid-cols-[150px_minmax(0,1fr)] sm:py-5">
 
-                        <p className="text-xs font-black text-cyan-300 sm:text-sm">{item.time || "TBA"}</p>
+                        <p className="text-base font-black text-cyan-400 sm:text-xl">{item.time}</p>
 
-                        <div className="text-right">
-
-                          <p className="text-xs font-semibold text-slate-200">{item.title || "Event activity"}</p>
-
-                          {item.description && <p className="mt-1 text-[10px] text-slate-400">{item.description}</p>}
-
-                        </div>
+                        <p className="text-right text-xs leading-relaxed text-slate-300 sm:text-base">
+                          {item.description}
+                        </p>
 
                       </div>
 

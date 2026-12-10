@@ -8,6 +8,7 @@ import {
 } from "react";
 
 import dynamic from "next/dynamic";
+import { createPortal } from "react-dom";
 
 import {
   CalendarDays,
@@ -163,7 +164,12 @@ export default function AddConcertModal({
   onClose,
   onCreated,
 }: Props) {
+  const [isMounted, setIsMounted] = useState(false);
   const [step, setStep] = useState(0);
+
+  useEffect(() => {
+    setIsMounted(true);
+  }, []);
 
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
 
@@ -758,10 +764,12 @@ export default function AddConcertModal({
     "Review your concert information before submitting.",
   ];
 
-  return (
+  if (!isMounted) return null;
+
+  return createPortal(
     <>
       <div
-        className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 p-2 text-white backdrop-blur-sm sm:p-4"
+        className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/80 p-2 text-white backdrop-blur-sm sm:p-4"
         onMouseDown={(event) => {
           if (event.target === event.currentTarget) onClose();
         }}
@@ -1819,7 +1827,7 @@ export default function AddConcertModal({
       {/* ADD TICKET CATEGORY POPUP */}
       {ticketPopup && (
         <div
-          className="fixed inset-0 z-[120] flex items-center justify-center bg-black/75 p-3 backdrop-blur-sm"
+          className="fixed inset-0 z-[10000] flex items-center justify-center bg-black/75 p-3 backdrop-blur-sm"
           onMouseDown={(e) => {
             if (e.target === e.currentTarget) {
               setTicketPopup(false);
@@ -1996,6 +2004,7 @@ export default function AddConcertModal({
           </div>
         </div>
       )}
-    </>
+    </>,
+    document.body
   );
 }
