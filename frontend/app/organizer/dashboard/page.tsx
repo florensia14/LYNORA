@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import Link from "next/link";
 import OrganizerPageHero from "../../../components/layout/OrganizerPageHero";
+import FinancialManagementPanel from "../../../components/finance/FinancialManagementPanel";
 
 type DashboardRange = "day" | "week" | "month" | "year";
 
@@ -964,11 +965,11 @@ export default function OrganizerDashboardPage() {
       {/* TABLE + PAYMENT */}
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]">
         <ConcertTable concerts={data.concerts} />
-        <PaymentCard
-          methods={data.payment_methods}
-          balance={data.balance.available}
-        />
+        <PaymentCard methods={data.payment_methods} balance={data.balance.available} />
       </div>
+
+      {/* Financial management is embedded in the existing organizer dashboard. */}
+      <FinancialManagementPanel role="organizer" />
     </div>
   );
 }

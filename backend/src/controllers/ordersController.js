@@ -162,12 +162,12 @@ async function checkout(req, res) {
 
       totalAmount += subtotal;
 
-      orderItems.push({
-        ticketId,
-        quantity,
-        price,
-        subtotal,
-      });
+      const [feeRows] = await connection.execute(
+        "SELECT platform_fee_percent FROM event_financial_settings WHERE event_id = ?",
+        [ticket.event_id]
+      );
+      const platformFeePercent = feeRows.length ? Number(feeRows[0].platform_fee_percent) : 10;
+      orderItems.push({ ticketId, quantity, price, subtotal, platformFeePercent });
     }
 
     const orderCode =
@@ -187,15 +187,9 @@ async function checkout(req, res) {
     for (const item of orderItems) {
       const [orderItemResult] = await connection.execute(
         `INSERT INTO order_items
-          (order_id, ticket_category_id, quantity, price_at_purchase, subtotal)
-        VALUES (?, ?, ?, ?, ?)`,
-        [
-          orderId,
-          item.ticketId,
-          item.quantity,
-          item.price,
-          item.subtotal,
-        ]
+          (order_id, ticket_category_id, quantity, price_at_purchase, subtotal, platform_fee_percent_at_purchase)
+        VALUES (?, ?, ?, ?, ?, ?)`,
+        [orderId, item.ticketId, item.quantity, item.price, item.subtotal, item.platformFeePercent]
       );
 
       const attendees = attendeesByCategory.get(item.ticketId) || [];
@@ -326,7 +320,18 @@ const getMyOrders = async (req, res) => {
           WHERE p.order_id = o.id
           ORDER BY p.id DESC
           LIMIT 1
-        ) AS payment_status
+        ) AS payment_status,
+        (
+          SELECT JSON_ARRAYAGG(JSON_OBJECT(
+            'ticket_id', t.id, 'ticket_code', t.ticket_code,
+            'category_name', tc.name, 'status', t.status,
+            'price', oi.price_at_purchase
+          ))
+          FROM tickets t
+          JOIN order_items oi ON oi.id=t.order_item_id
+          JOIN ticket_categories tc ON tc.id=oi.ticket_category_id
+          WHERE oi.order_id=o.id
+        ) AS tickets
 
       FROM orders o
       WHERE o.customer_id = ?
@@ -391,6 +396,7 @@ const getMyOrders = async (req, res) => {
 
       method: order.payment_method || "Not available",
       payment_status: order.payment_status || "pending",
+      tickets: typeof order.tickets === "string" ? JSON.parse(order.tickets) : (order.tickets || []),
     }));
 
     return res.status(200).json({

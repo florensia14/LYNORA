@@ -187,12 +187,12 @@ export function formatDateRange(
 
 export function formatCurrency(value?: number): string {
   if (typeof value !== "number" || Number.isNaN(value)) {
-    return "$0";
+    return "Rp0";
   }
 
-  return new Intl.NumberFormat("en-US", {
+  return new Intl.NumberFormat("id-ID", {
     style: "currency",
-    currency: "USD",
+    currency: "IDR",
     maximumFractionDigits: 0,
   }).format(value);
 }

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import Link from "next/link";
 import CustomerShell from "@/components/layout/CustomerShell";
 import { fetchMyTickets, type ApiMyTicket } from "@/lib/api";
@@ -99,129 +100,13 @@ function Field({
   );
 }
 
-// MAIN TICKET CARD
-
-function MainTicketCard({
+function QrCard({
   ticket,
-  onDownload,
+  onOpenQr,
 }: {
   ticket: ApiMyTicket;
-  onDownload: () => void;
+  onOpenQr: () => void;
 }) {
-  return (
-    <article className="overflow-hidden rounded-xl border border-[#676D89] bg-[#171B26]">
-      {/* Status bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-[11px]">
-        <div className="flex flex-wrap items-center gap-3 text-[#72E08C]">
-          <span className="flex items-center gap-1.5">
-            <span className="h-1.5 w-1.5 rounded-full bg-[#72E08C]" />
-            {formatStatus(ticket.ticket_status)}
-          </span>
-
-          <span className="flex items-center gap-1.5">
-            <span className="h-1.5 w-1.5 rounded-full bg-[#72E08C]" />
-            Booking ID: {ticket.order_code}
-          </span>
-        </div>
-
-        <span className="text-[#AAB0C5]">
-          Ticket:{" "}
-          <span className="font-semibold text-white">
-            {ticket.ticket_code}
-          </span>
-        </span>
-      </div>
-
-      {/* Poster */}
-      <div className="relative mx-4 h-44 overflow-hidden rounded-lg bg-[#0C1122]">
-        <img
-          src={ticket.poster_url || "/images/hero/home.jpg"}
-          alt={ticket.event_name}
-          className="h-full w-full object-cover"
-          onError={(e) => {
-            e.currentTarget.src = "/images/hero/home.jpg";
-          }}
-        />
-
-        <div className="absolute inset-0 bg-gradient-to-t from-[#171B26]/90 via-transparent to-transparent" />
-
-        <div className="absolute left-3 top-3 flex gap-2">
-          <span className="rounded-full bg-white/90 px-2.5 py-0.5 text-[10px] font-semibold text-[#171B26]">
-            LYNORA E-TICKET
-          </span>
-
-          <span className="rounded-full bg-[#8B5CF6] px-2.5 py-0.5 text-[10px] font-semibold text-white">
-            {ticket.category_name}
-          </span>
-        </div>
-
-        <h3 className="absolute bottom-3 left-3 right-3 text-xl font-bold leading-tight text-white">
-          {ticket.event_name}
-        </h3>
-      </div>
-
-      {/* Ticket details */}
-      <div className="grid grid-cols-2 gap-x-4 gap-y-3 px-4 py-4 sm:grid-cols-3">
-        <Field
-          label="Date & Time"
-          value={formatDateTime(ticket.start_date)}
-        />
-
-        <Field
-          label="Ticket No."
-          value={ticket.ticket_code}
-        />
-
-        <Field
-          label="Category"
-          value={ticket.category_name}
-        />
-
-        <Field
-          label="Venue"
-          value={ticket.venue_name}
-        />
-
-        <Field
-          label="Venue Address"
-          value={ticket.venue_address}
-        />
-
-        <Field
-          label="Booking ID"
-          value={ticket.order_code}
-        />
-      </div>
-
-      {/* Actions */}
-      <div className="flex flex-wrap items-center gap-2 px-4 pb-3">
-        <button
-          type="button"
-          onClick={onDownload}
-          className="flex items-center gap-1.5 rounded-md bg-[#5456DE] px-3 py-2 text-xs font-semibold text-white transition hover:brightness-110"
-        >
-          <img
-            src="/icons/direct-download.png"
-            alt=""
-            className="h-3.5 w-3.5 object-contain"
-          />
-          Download E-Ticket (PDF)
-        </button>
-
-      </div>
-
-      <div className="flex w-full items-center gap-2 border-t border-[#676D89]/60 px-4 py-3 text-xs font-medium text-white">
-        <span aria-hidden className="text-base leading-none">
-          ≡
-        </span>
-        Ticket Information
-      </div>
-    </article>
-  );
-}
-
-
-function QrCard({ ticket }: { ticket: ApiMyTicket }) {
   return (
     <aside className="flex flex-col items-center rounded-xl border border-[#676D89] bg-[#171B26] px-6 py-4">
       <div className="flex w-full items-center justify-between text-[10px]">
@@ -229,32 +114,29 @@ function QrCard({ ticket }: { ticket: ApiMyTicket }) {
           <span className="h-1.5 w-1.5 rounded-full bg-[#72E08C]" />
           OFFICIAL PASS
         </span>
-
-        <span className="font-semibold text-white">
-          SECURE QR VALIDATION
-        </span>
+        <span className="font-semibold text-white">SECURE QR VALIDATION</span>
       </div>
-
-      {/* REAL QR CODE */}
-      <div className="mt-5 flex h-[232px] w-[232px] items-center justify-center rounded-lg bg-white p-4">
+      <button
+        type="button"
+        onClick={onOpenQr}
+        aria-label="Open a larger ticket QR code"
+        className="mt-5 flex h-[248px] w-[248px] items-center justify-center rounded-xl bg-white p-4 transition hover:ring-4 hover:ring-[#8B5CF6]/40 focus:outline-none focus:ring-4 focus:ring-[#8B5CF6]/60"
+      >
         <QRCodeSVG
           value={ticket.ticket_code}
-          size={200}
+          size={216}
           level="H"
           bgColor="#FFFFFF"
           fgColor="#0B1020"
-          marginSize={2}
+          marginSize={4}
+          title={`QR code for ticket ${ticket.ticket_code}`}
         />
-      </div>
-
+      </button>
       <p className="mt-4 text-center text-[11px] leading-relaxed text-[#AAB0C5]">
-        <span className="font-semibold text-[#72E08C]">
-          Official LYNORA Ticket
-        </span>
+        <span className="font-semibold text-[#72E08C]">Official LYNORA Ticket</span>
         <br />
-        Scan your ticket QR code for identification.
+        Click the QR code to enlarge it for easier scanning.
       </p>
-
       <div className="mt-4 max-w-full truncate rounded-full border border-[#676D89] bg-[#0C1122] px-6 py-2 text-xs font-semibold tracking-wide text-white">
         CODE: {ticket.ticket_code}
       </div>
@@ -262,77 +144,187 @@ function QrCard({ ticket }: { ticket: ApiMyTicket }) {
   );
 }
 
+function QrModal({
+  ticket,
+  onClose,
+}: {
+  ticket: ApiMyTicket;
+  onClose: () => void;
+}) {
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [onClose]);
+
+  if (typeof document === "undefined") return null;
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[9999] flex items-center justify-center overflow-y-auto bg-black/75 p-3 backdrop-blur-md sm:p-5"
+      role="presentation"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <section
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="ticket-qr-title"
+        className="my-auto flex max-h-[92dvh] w-full max-w-[440px] flex-col overflow-y-auto rounded-2xl border border-[#676D89] bg-[#171B26] p-4 shadow-2xl sm:p-5"
+      >
+        <div className="flex shrink-0 items-start justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-[10px] font-bold tracking-[0.18em] text-[#9B7BFF]">LYNORA OFFICIAL PASS</p>
+            <h2 id="ticket-qr-title" className="mt-1 text-lg font-bold text-white">Scan E-Ticket</h2>
+            <p className="mt-1 truncate text-xs text-[#AAB0C5]">{ticket.event_name}</p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close QR code"
+            className="shrink-0 rounded-lg border border-[#676D89] p-2 text-white transition hover:bg-white/10"
+          >
+            <span aria-hidden="true" className="text-lg leading-none">×</span>
+          </button>
+        </div>
+        <div className="mx-auto mt-4 flex w-full max-w-[340px] justify-center rounded-xl bg-white p-3 sm:mt-5 sm:p-4">
+          <QRCodeSVG
+            value={ticket.ticket_code}
+            size={320}
+            level="H"
+            bgColor="#FFFFFF"
+            fgColor="#0B1020"
+            marginSize={4}
+            title={`Large QR code for ticket ${ticket.ticket_code}`}
+            className="block h-auto w-full max-w-[320px]"
+          />
+        </div>
+        <p className="mt-3 break-all text-center text-xs font-bold tracking-wide text-white">
+          {ticket.ticket_code}
+        </p>
+        <p className="mx-auto mt-2 max-w-sm text-center text-xs leading-relaxed text-[#AAB0C5]">
+          Ask the Event Organizer to scan this QR code. Keep your screen brightness high and show the code clearly.
+        </p>
+        <button
+          type="button"
+          onClick={onClose}
+          className="mt-4 w-full shrink-0 rounded-lg bg-[#5456DE] px-4 py-2.5 text-sm font-semibold text-white transition hover:brightness-110"
+        >
+          Done
+        </button>
+      </section>
+    </div>,
+    document.body
+  );
+}
 
 // OTHER ACTIVE TICKETS
 
 function OtherTicketRow({
   tickets,
   onOpenTicket,
+  onOpenQr,
   selectedTicketId,
+  onDownload,
 }: {
   tickets: ApiMyTicket[];
   onOpenTicket: (ticketId: ApiMyTicket["ticket_id"]) => void;
-  selectedTicketId: ApiMyTicket["ticket_id"];
+  onOpenQr: () => void;
+  selectedTicketId: ApiMyTicket["ticket_id"] | null;
+  onDownload: () => void;
 }) {
   return (
     <div className="space-y-4">
-      {tickets.map((ticket) => (
-        <article
-          key={ticket.ticket_id}
-          className="overflow-hidden rounded-xl border border-[#676D89] bg-[#171B26]"
-        >
-          <div className="flex items-start gap-4 p-4">
-            <img
-              src={ticket.poster_url || "/images/hero/home.jpg"}
-              alt={ticket.event_name}
-              className="h-14 w-14 shrink-0 rounded-md object-cover"
-              onError={(e) => {
-                e.currentTarget.src = "/images/hero/home.jpg";
-              }}
-            />
+      {tickets.map((ticket) => {
+        const isExpanded = String(ticket.ticket_id) === String(selectedTicketId);
 
-            <div className="min-w-0 flex-1">
-              <h3 className="truncate text-sm font-semibold text-white">
-                {ticket.event_name}
-              </h3>
+        return (
+          <article
+            key={ticket.ticket_id}
+            className="overflow-hidden rounded-xl border border-[#676D89] bg-[#171B26]"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#676D89]/60 px-4 py-3">
+              <div className="grid flex-1 gap-2 sm:grid-cols-2">
+                <div>
+                  <p className="text-[11px] text-[#AAB0C5]">Order No.</p>
+                  <p className="mt-0.5 text-sm font-semibold text-white">{ticket.order_code}</p>
+                </div>
+                <div>
+                  <p className="text-[11px] text-[#AAB0C5]">Event Date</p>
+                  <p className="mt-0.5 text-sm font-semibold text-white">{formatDateTime(ticket.start_date)}</p>
+                </div>
+              </div>
+              <span className="rounded-full bg-[#12383A] px-3 py-1.5 text-[11px] font-semibold text-[#48D7D0]">● Ready To Use</span>
+            </div>
 
-              <p className="mt-1 text-[11px] text-[#AAB0C5]">
-                {formatDate(ticket.start_date)}
-                {ticket.venue_name ? ` · ${ticket.venue_name}` : ""}
-              </p>
-
-              <div className="mt-2 flex flex-wrap gap-2">
-                <span className="rounded border border-[#676D89] bg-[#0C1122] px-2 py-0.5 text-[10px] text-[#AAB0C5]">
-                  {ticket.category_name}
-                </span>
-
-                <span className="rounded border border-[#676D89] bg-[#0C1122] px-2 py-0.5 text-[10px] text-[#AAB0C5]">
-                  {ticket.ticket_code}
-                </span>
+            <div className="flex flex-wrap items-center gap-4 p-4">
+              <img
+                src={ticket.poster_url || "/images/hero/home.jpg"}
+                alt={ticket.event_name}
+                className="h-20 w-20 shrink-0 rounded-lg object-cover"
+                onError={(e) => { e.currentTarget.src = "/images/hero/home.jpg"; }}
+              />
+              <div className="min-w-0 flex-1">
+                <h3 className="text-base font-bold text-white">{ticket.event_name}</h3>
+                <p className="mt-1 text-xs text-[#AAB0C5]">{ticket.category_name} · LYNORA E-Ticket</p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <span className="rounded-full border border-[#8B5CF6]/50 bg-[#8B5CF6]/10 px-2.5 py-1 text-[10px] font-semibold text-[#B99AFF]">E-Ticket</span>
+                  <span className="rounded-full border border-[#676D89] bg-[#0C1122] px-2.5 py-1 text-[10px] text-[#C5CADB]">{ticket.ticket_code}</span>
+                </div>
               </div>
             </div>
 
-            <span className="shrink-0 rounded-full bg-[#152B32] px-2.5 py-1 text-[10px] font-semibold text-[#26ADA0]">
-              ACTIVE
-            </span>
-          </div>
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#676D89]/60 bg-[#0C1122]/60 px-4 py-3">
+              <span className="text-xs text-[#AAB0C5]">Order: <strong className="font-medium text-white">{ticket.order_code}</strong></span>
+              <button
+                type="button"
+                onClick={() => onOpenTicket(ticket.ticket_id)}
+                aria-expanded={isExpanded}
+                aria-label={`${isExpanded ? "Close" : "See"} e-ticket for ${ticket.event_name}`}
+                className="rounded-lg bg-[#8B5CF6] px-4 py-2.5 text-xs font-bold text-white transition hover:brightness-110 focus:outline-none focus:ring-2 focus:ring-[#A78BFA]"
+              >
+                <span className="flex items-center gap-2">
+                  {isExpanded ? "Close Details" : "See E-Ticket"}
+                  <img src="/icons/down-arrow.png" alt="" className={`h-3.5 w-3.5 object-contain transition-transform ${isExpanded ? "rotate-180" : ""}`} />
+                </span>
+              </button>
+            </div>
 
-          <div className="flex items-center justify-between border-t border-[#676D89]/60 px-4 py-3">
-            <span className="rounded-md bg-[#0C1122] px-3 py-1.5 text-xs font-medium text-white">
-              {ticket.order_code}
-            </span>
-
-            <button
-              type="button"
-              onClick={() => onOpenTicket(ticket.ticket_id)}
-              aria-pressed={String(ticket.ticket_id) === String(selectedTicketId)}
-              className="rounded-md bg-[#5456DE] px-4 py-2 text-xs font-semibold text-white transition hover:brightness-110"
-            >
-              Open Ticket
-            </button>
-          </div>
-        </article>
-      ))}
+            {isExpanded && (
+              <div className="border-t border-[#676D89]/60 bg-[#111625] p-4 sm:p-5">
+                <div className="mb-4 flex items-start gap-2 rounded-lg border border-[#8B5CF6]/30 bg-[#8B5CF6]/10 p-3 text-xs text-[#D7D9E8]">
+                  <span className="text-[#A78BFA]" aria-hidden="true">ⓘ</span>
+                  <p>Ticket details are open below. Click the QR code to display a larger version for scanning.</p>
+                </div>
+                <div className="grid gap-4 lg:grid-cols-[1.35fr_0.9fr]">
+                  <section className="rounded-xl border border-[#676D89]/50 bg-[#0C1122] p-4">
+                    <h4 className="text-sm font-bold text-white">Order Information</h4>
+                    <div className="mt-4 grid gap-x-5 gap-y-4 sm:grid-cols-2">
+                      <Field label="Order Number" value={ticket.order_code} />
+                      <Field label="Ticket Number" value={ticket.ticket_code} />
+                      <Field label="Event Date & Time" value={formatDateTime(ticket.start_date)} />
+                      <Field label="Category" value={ticket.category_name} />
+                      <Field label="Venue" value={ticket.venue_name} />
+                      <Field label="Venue Address" value={ticket.venue_address} />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={onDownload}
+                      className="mt-5 rounded-lg bg-[#5456DE] px-4 py-2.5 text-xs font-semibold text-white transition hover:brightness-110"
+                    >
+                      Download E-Ticket (PDF)
+                    </button>
+                  </section>
+                  <QrCard ticket={ticket} onOpenQr={onOpenQr} />
+                </div>
+              </div>
+            )}
+          </article>
+        );
+      })}
     </div>
   );
 }
@@ -483,6 +475,7 @@ export default function MyTicketsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [selectedTicketId, setSelectedTicketId] = useState<ApiMyTicket["ticket_id"] | null>(null);
+  const [isQrModalOpen, setIsQrModalOpen] = useState(false);
 
   useEffect(() => {
     let isMounted = true;
@@ -497,25 +490,8 @@ export default function MyTicketsPage() {
         if (isMounted) {
           setTickets(result);
 
-          // If another page opened My Tickets with ?ticketId=..., select
-          // that exact ticket. Otherwise keep the normal first-active default.
-          const params = new URLSearchParams(window.location.search);
-          const requestedTicketId = params.get("ticketId");
-          const requestedTicket = requestedTicketId
-            ? result.find(
-                (ticket) =>
-                  String(ticket.ticket_id) === String(requestedTicketId) &&
-                  ticket.ticket_status === "valid"
-              )
-            : undefined;
-
-          const firstActiveTicket = result.find(
-            (ticket) => ticket.ticket_status === "valid"
-          );
-
-          setSelectedTicketId(
-            requestedTicket?.ticket_id ?? firstActiveTicket?.ticket_id ?? null
-          );
+          // Tickets stay collapsed until the customer selects See E-Ticket.
+          setSelectedTicketId(null);
         }
       } catch (err) {
         if (isMounted) {
@@ -553,23 +529,18 @@ export default function MyTicketsPage() {
       ticket.ticket_status === "refunded"
   );
 
-  const mainTicket =
-    activeTickets.find(
-      (ticket) => String(ticket.ticket_id) === String(selectedTicketId)
-    ) ?? activeTickets[0];
-
-  const otherActiveTickets = activeTickets.filter(
-    (ticket) => String(ticket.ticket_id) !== String(mainTicket?.ticket_id)
+  const mainTicket = activeTickets.find(
+    (ticket) => String(ticket.ticket_id) === String(selectedTicketId)
   );
 
+  // All valid tickets remain visible in the active-ticket list.
+  const otherActiveTickets = activeTickets;
+
   const handleOpenTicket = (ticketId: ApiMyTicket["ticket_id"]) => {
-    setSelectedTicketId(ticketId);
-    requestAnimationFrame(() => {
-      document.getElementById("main-ticket-section")?.scrollIntoView({
-        behavior: "smooth",
-        block: "start",
-      });
-    });
+    setIsQrModalOpen(false);
+    setSelectedTicketId((current) =>
+      String(current) === String(ticketId) ? null : ticketId
+    );
   };
 
   const handleDownloadTicket = () => {
@@ -658,19 +629,18 @@ export default function MyTicketsPage() {
             </div>
           ) : (
             <>
+              <section className="mt-6 space-y-4">
+                <OtherTicketRow
+                  tickets={otherActiveTickets}
+                  onOpenTicket={handleOpenTicket}
+                  onOpenQr={() => setIsQrModalOpen(true)}
+                  selectedTicketId={selectedTicketId}
+                  onDownload={handleDownloadTicket}
+                />
+              </section>
+
               {mainTicket && (
                 <>
-                  <div
-                    id="main-ticket-section"
-                    className="mt-6 grid scroll-mt-6 gap-4 lg:grid-cols-[1.35fr_1fr] print:hidden"
-                  >
-                    <MainTicketCard
-                      ticket={mainTicket}
-                      onDownload={handleDownloadTicket}
-                    />
-                    <QrCard ticket={mainTicket} />
-                  </div>
-
                   <div id="ticket-print-area">
                     <div className="ticket-print-header">
                       <div>
@@ -751,18 +721,6 @@ export default function MyTicketsPage() {
                   `}</style>
                 </>
               )}
-
-              {otherActiveTickets.length > 0 && (
-                <section className="mt-10 space-y-4">
-                  <SectionTitle>Other Active Tickets</SectionTitle>
-
-                  <OtherTicketRow
-                    tickets={otherActiveTickets}
-                    onOpenTicket={handleOpenTicket}
-                    selectedTicketId={mainTicket.ticket_id}
-                  />
-                </section>
-              )}
             </>
           )}
 
@@ -812,6 +770,13 @@ export default function MyTicketsPage() {
             <EmptyState message="No Cancelled Tickets Yet" />
           )}
         </div>
+      )}
+
+      {isQrModalOpen && mainTicket && (
+        <QrModal
+          ticket={mainTicket}
+          onClose={() => setIsQrModalOpen(false)}
+        />
       )}
     </CustomerShell>
   );

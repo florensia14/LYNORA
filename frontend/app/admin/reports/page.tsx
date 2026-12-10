@@ -9,6 +9,7 @@ import {
 } from "react";
 import type { ReactNode } from "react";
 import AdminPageHero from "@/components/layout/AdminPageHero";
+import FinancialManagementPanel from "@/components/finance/FinancialManagementPanel";
 
 // ======================================================
 // TYPES
@@ -1496,6 +1497,9 @@ export default function ReportsAnalyticsPage() {
           Data provided by LYNORA platform analytics
         </p>
       </div>
+
+      {/* Financial management stays inside the existing Reports & Analytics area. */}
+      <FinancialManagementPanel role="admin" />
     </div>
   );
 }

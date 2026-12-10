@@ -412,6 +412,13 @@ export type ApiMyOrder = {
   status: "paid" | "pending" | "cancelled" | "refunded";
   method: string;
   payment_status: string;
+  tickets?: {
+    ticket_id: number;
+    ticket_code: string;
+    category_name: string;
+    status: string;
+    price: number | string;
+  }[];
 };
 
 export async function fetchMyOrders(): Promise<ApiMyOrder[]> {
@@ -437,4 +444,62 @@ export async function fetchMyOrders(): Promise<ApiMyOrder[]> {
   }
 
   return result.data;
+}
+
+export type ApiRefund = {
+  id: number;
+  order_id: number;
+  order_code: string;
+  reason: string;
+  customer_note: string | null;
+  amount: number;
+  status:
+    | "pending"
+    | "approved"
+    | "rejected"
+    | "processing"
+    | "succeeded"
+    | "failed";
+  rejection_reason: string | null;
+  ticket_codes: string;
+  created_at: string;
+};
+
+export async function fetchMyRefunds(): Promise<ApiRefund[]> {
+  const token = localStorage.getItem("token");
+  const response = await fetch(`${API_URL}/finance/my-refunds`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    cache: "no-store",
+  });
+  const result = await response.json();
+  if (!response.ok || !result.success)
+    throw new Error(
+      result.message || "Gagal mengambil riwayat refund.",
+    );
+  return result.data;
+}
+
+export async function createRefundRequest(
+  orderId: number,
+  payload: {
+    ticket_ids: number[];
+    reason: string;
+    note?: string;
+  },
+): Promise<void> {
+  const token = localStorage.getItem("token");
+  const response = await fetch(
+    `${API_URL}/finance/orders/${orderId}/refunds`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify(payload),
+    },
+  );
+  const result = await response.json();
+  if (!response.ok || !result.success)
+    throw new Error(result.message || "Gagal mengajukan refund.");
 }

@@ -57,6 +57,7 @@ const wishlistRoutes = require("./routes/wishlistRoutes");
 const ticketsRoutes = require("./routes/ticketsRoutes");
 const profileRoutes = require("./routes/profileRoutes");
 const categoriesRoutes = require("./routes/categoriesRoutes");
+const financeRoutes = require("./routes/financeRoutes");
 
 // Register Routes
 app.use("/api/auth", authRoutes);
@@ -68,6 +69,8 @@ app.use("/api/wishlist", wishlistRoutes);
 app.use("/api/tickets", ticketsRoutes);
 app.use("/api/profile", profileRoutes);
 app.use("/api/categories", categoriesRoutes);
+// Financial and refund APIs are grouped to avoid scattering small route modules.
+app.use("/api/finance", financeRoutes);
 
 // Upload Error Handler
 app.use((error, req, res, next) => {
