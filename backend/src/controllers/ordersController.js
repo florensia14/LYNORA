@@ -288,6 +288,14 @@ const getMyOrders = async (req, res) => {
           'Concert'
         ) AS event_name,
 
+        EXISTS (
+          SELECT 1
+          FROM order_items oi
+          JOIN ticket_categories tc ON tc.id = oi.ticket_category_id
+          JOIN events e ON e.id = tc.event_id
+          WHERE oi.order_id = o.id AND e.status = 'cancelled'
+        ) AS event_cancelled,
+
         (
           SELECT e.poster_url
           FROM order_items oi
@@ -384,6 +392,7 @@ const getMyOrders = async (req, res) => {
       id: order.order_code,
       order_id: order.id,
       event_name: order.event_name,
+      event_cancelled: Boolean(order.event_cancelled),
       poster_url: order.poster_url,
       date: order.created_at,
       quantity: Number(order.quantity || 0),

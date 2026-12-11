@@ -23,6 +23,7 @@ router.put("/admin/events/:eventId/commission", roles("super_admin"), finance.up
 router.get("/admin/refunds", roles("super_admin"), refunds.getAdminRefunds);
 router.patch("/admin/refunds/:id/review", roles("super_admin"), refunds.reviewRefund);
 router.post("/admin/refunds/:id/sync", roles("super_admin"), refunds.syncRefundStatus);
+router.post("/admin/refunds/:id/manual-complete", roles("super_admin"), refunds.completeManualRefund);
 router.patch("/admin/expenses/:id/review", roles("super_admin"), finance.reviewExpense);
 router.patch("/admin/payouts/:id/review", roles("super_admin"), finance.reviewPayout);
 

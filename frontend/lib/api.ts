@@ -1,3 +1,4 @@
+
 import { API_URL, imageUrl, type Concert } from "./customer";
 
 type ApiEvent = Record<string, unknown> & {
@@ -405,6 +406,7 @@ export type ApiMyOrder = {
   id: string;
   order_id: number;
   event_name: string;
+  event_cancelled?: boolean;
   poster_url: string | null;
   date: string;
   quantity: number;

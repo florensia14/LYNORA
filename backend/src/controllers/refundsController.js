@@ -1,5 +1,23 @@
 const db = require("../config/database");
 const midtransConfig = require("../config/midtrans");
+const { createNotification, notifyRole } = require("../services/notificationService");
+
+async function notifyRefundParties(refundId, title, message) {
+  const [rows] = await db.execute(
+    `SELECT rr.customer_id, e.id AS event_id, e.name AS event_name, e.organizer_id
+     FROM refund_requests rr JOIN refund_request_items ri ON ri.refund_request_id=rr.id
+     JOIN tickets t ON t.id=ri.ticket_id JOIN order_items oi ON oi.id=t.order_item_id
+     JOIN ticket_categories tc ON tc.id=oi.ticket_category_id JOIN events e ON e.id=tc.event_id
+     WHERE rr.id=? GROUP BY rr.id, rr.customer_id, e.id, e.name, e.organizer_id`, [refundId]
+  );
+  try {
+    for (const row of rows) {
+      await createNotification({ userId: row.customer_id, eventId: row.event_id, title, message, type: "cancellation" });
+      await createNotification({ userId: row.organizer_id, eventId: row.event_id, title: `Refund Update · ${row.event_name}`, message, type: "cancellation" });
+    }
+  } catch (notificationError) { console.error("Refund notification:", notificationError.message); }
+}
+
 
 // Customer: submit a partial or full refund request from the existing My Orders page.
 async function createRefundRequest(req, res) {
@@ -25,15 +43,20 @@ async function createRefundRequest(req, res) {
     if (orders[0].method !== "midtrans" || !orders[0].transaction_id) throw new Error("Refund otomatis hanya tersedia untuk transaksi Midtrans yang memiliki transaction ID. Hubungi bantuan LYNORA untuk metode pembayaran lain.");
     const [policyRows] = await connection.execute(
       `SELECT MIN(e.start_date) AS event_start_at, COALESCE(MIN(efs.refund_enabled),1) AS refund_enabled,
-              COALESCE(MAX(efs.refund_cutoff_hours),24) AS refund_cutoff_hours
+              COALESCE(MAX(efs.refund_cutoff_hours),24) AS refund_cutoff_hours,
+              MAX(e.status) AS event_status
        FROM order_items oi JOIN ticket_categories tc ON tc.id=oi.ticket_category_id
        JOIN events e ON e.id=tc.event_id LEFT JOIN event_financial_settings efs ON efs.event_id=e.id
        WHERE oi.order_id=?`, [orderId]
     );
     const policy = policyRows[0];
-    if (!Number(policy.refund_enabled)) throw new Error("Kebijakan refund untuk konser ini sedang dinonaktifkan.");
-    const refundDeadline = new Date(policy.event_start_at).getTime() - Number(policy.refund_cutoff_hours) * 60 * 60 * 1000;
-    if (Date.now() > refundDeadline) throw new Error(`Periode refund sudah ditutup. Pengajuan harus dilakukan minimal ${policy.refund_cutoff_hours} jam sebelum konser dimulai.`);
+    // Event cancellation overrides the normal cutoff/opt-in policy: paid customers
+    // must still be able to request a refund after the event is officially cancelled.
+    if (String(policy.event_status || "").toLowerCase() !== "cancelled") {
+      if (!Number(policy.refund_enabled)) throw new Error("Kebijakan refund untuk konser ini sedang dinonaktifkan.");
+      const refundDeadline = new Date(policy.event_start_at).getTime() - Number(policy.refund_cutoff_hours) * 60 * 60 * 1000;
+      if (Date.now() > refundDeadline) throw new Error(`Periode refund sudah ditutup. Pengajuan harus dilakukan minimal ${policy.refund_cutoff_hours} jam sebelum konser dimulai.`);
+    }
     const placeholders = ticketIds.map(() => "?").join(",");
     const [tickets] = await connection.execute(
       `SELECT t.id, t.status, oi.price_at_purchase, oi.order_id
@@ -60,6 +83,9 @@ async function createRefundRequest(req, res) {
       );
     }
     await connection.commit();
+    try { await notifyRole("super_admin", { eventId: null, title: "Pengajuan Refund Baru", message: `Customer mengajukan refund untuk order ${orderId}. Periksa menu Financial Management → Refunds.`, type: "cancellation" }); }
+    catch (notificationError) { console.error("Refund admin notification:", notificationError.message); }
+    await notifyRefundParties(result.insertId, "Pengajuan Refund Diterima", "Pengajuan refund kamu telah diterima dan menunggu pemeriksaan Super Admin.");
     return res.status(201).json({ success: true, message: "Pengajuan refund berhasil dikirim.", data: { id: result.insertId, amount, status: "pending" } });
   } catch (error) {
     if (connection) await connection.rollback();
@@ -73,7 +99,7 @@ async function getMyRefunds(req, res) {
   try {
     const [rows] = await db.execute(
       `SELECT rr.id, rr.order_id, MAX(o.order_code) AS order_code, rr.reason, rr.customer_note, rr.amount,
-              rr.status, rr.rejection_reason, rr.created_at, rr.updated_at,
+              rr.status, rr.refund_mode, rr.manual_reference, rr.manual_note, rr.rejection_reason, rr.created_at, rr.updated_at,
               GROUP_CONCAT(t.ticket_code ORDER BY t.id SEPARATOR ', ') AS ticket_codes
        FROM refund_requests rr JOIN orders o ON o.id = rr.order_id
        JOIN refund_request_items ri ON ri.refund_request_id = rr.id
@@ -91,16 +117,18 @@ async function getAdminRefunds(req, res) {
   try {
     const [rows] = await db.execute(
       `SELECT rr.*, MAX(o.order_code) AS order_code, MAX(u.name) AS customer_name, MAX(u.email) AS customer_email,
+              MAX(p.payment_type) AS payment_type, MAX(p.transaction_status) AS transaction_status,
               MIN(e.id) AS event_id, GROUP_CONCAT(DISTINCT e.name SEPARATOR ', ') AS event_name,
               GROUP_CONCAT(t.ticket_code ORDER BY t.id SEPARATOR ', ') AS ticket_codes
        FROM refund_requests rr JOIN orders o ON o.id = rr.order_id
+       JOIN payments p ON p.order_id = o.id
        JOIN users u ON u.id = rr.customer_id
        JOIN refund_request_items ri ON ri.refund_request_id = rr.id
        JOIN tickets t ON t.id = ri.ticket_id
        JOIN order_items oi ON oi.id = t.order_item_id
        JOIN ticket_categories tc ON tc.id = oi.ticket_category_id
        JOIN events e ON e.id = tc.event_id
-       GROUP BY rr.id ORDER BY FIELD(rr.status,'pending','approved','processing','failed','succeeded','rejected'), rr.created_at ASC`
+       GROUP BY rr.id ORDER BY rr.created_at DESC, rr.id DESC`
     );
     return res.json({ success: true, data: rows });
   } catch (error) {
@@ -120,32 +148,81 @@ async function reviewRefund(req, res) {
     connection = await db.getConnection();
     await connection.beginTransaction();
     const [rows] = await connection.execute(
-      `SELECT rr.*, p.transaction_id, p.midtrans_order_id, p.method
+      `SELECT rr.*, p.transaction_id, p.midtrans_order_id, p.method, p.payment_type, p.transaction_status
        FROM refund_requests rr JOIN payments p ON p.order_id = rr.order_id
        WHERE rr.id = ? FOR UPDATE`, [refundId]
     );
-    if (!rows.length || rows[0].status !== "pending") throw new Error("Pengajuan tidak ditemukan atau sudah diproses.");
+    if (!rows.length) throw new Error("Pengajuan refund tidak ditemukan.");
     const refund = rows[0];
+    console.log("[REFUND DEBUG]", {
+      refundId,
+      status: refund.status,
+      paymentType: refund.payment_type,
+      method: refund.method,
+    });
+
+    // Reject is an internal decision; it must never call Midtrans.
+    // Failed requests can still be rejected by an admin after reviewing the failure.
     if (action === "reject") {
+      if (!["pending", "failed"].includes(refund.status)) {
+        throw new Error("Pengajuan tidak dapat ditolak karena sudah diproses.");
+      }
       await connection.execute(
-        `UPDATE refund_requests SET status='rejected', rejection_reason=?, reviewed_by=?, reviewed_at=NOW() WHERE id=?`,
+        `UPDATE refund_requests SET status='rejected', rejection_reason=?, reviewed_by=?, reviewed_at=NOW() WHERE id=? AND status IN ('pending','failed')`,
         [rejectionReason, req.user.id, refundId]
       );
       await connection.commit();
-      return res.json({ success: true, message: "Pengajuan refund ditolak." });
+      await notifyRefundParties(refundId, "Pengajuan Refund Ditolak", `Pengajuan refund ditolak. Alasan: ${rejectionReason}`);
+      return res.json({ success: true, message: "Pengajuan refund ditolak dan customer serta EO telah diberi notifikasi." });
     }
-    if (refund.method !== "midtrans" || !refund.transaction_id) throw new Error("Transaksi ini tidak memiliki ID transaksi Midtrans yang dapat direfund.");
+
+    if (!["pending", "failed"].includes(refund.status)) {
+      throw new Error("Pengajuan tidak ditemukan atau sudah diproses.");
+    }
+
+    // Mandiri Bill / e-channel cannot be sent through Midtrans Refund API.
+    // Approve it into the manual workflow; do not report it as refunded yet.
+    const paymentType = String(refund.payment_type || "").toLowerCase();
+    const isManualRefundMethod = paymentType === "echannel";
+    if (isManualRefundMethod) {
+      await connection.execute(
+        `UPDATE refund_requests
+         SET status='approved', refund_mode='manual', reviewed_by=?, reviewed_at=NOW(),
+             midtrans_response=?
+         WHERE id=? AND status IN ('pending','failed')`,
+        [req.user.id, JSON.stringify({ mode: "manual", payment_type: paymentType, note: "Metode e-channel/Mandiri Bill tidak diproses melalui Refund API. Pengembalian dana harus diverifikasi secara manual oleh merchant." }), refundId]
+      );
+      await connection.commit();
+      await notifyRefundParties(refundId, "Refund Disetujui · Menunggu Transfer", "Pengajuan refund disetujui. Pengembalian dana manual sedang menunggu transfer dan konfirmasi Super Admin.");
+      return res.json({
+        success: true,
+        message: "Pengajuan disetujui untuk proses refund manual. Status belum berhasil sampai pengembalian dana dikonfirmasi.",
+        data: { status: "approved", refund_mode: "manual" },
+      });
+    }
+
+    if (refund.status === "failed") {
+      throw new Error("Refund otomatis sebelumnya gagal. Periksa status refund di Midtrans terlebih dahulu sebelum mencoba ulang agar tidak terjadi refund ganda.");
+    }
+    if (refund.method !== "midtrans" || !refund.transaction_id) {
+      throw new Error("Transaksi ini tidak memiliki ID transaksi Midtrans yang dapat direfund.");
+    }
     await connection.execute(
-      `UPDATE refund_requests SET status='processing', reviewed_by=?, reviewed_at=NOW() WHERE id=?`, [req.user.id, refundId]
+      `UPDATE refund_requests SET status='processing', refund_mode='automatic', reviewed_by=?, reviewed_at=NOW() WHERE id=? AND status IN ('pending','failed')`, [req.user.id, refundId]
     );
     await connection.commit();
+    await notifyRefundParties(refundId, "Refund Sedang Diproses", "Pengajuan refund disetujui dan diteruskan ke penyedia pembayaran. Status akhir menunggu konfirmasi.");
     // Midtrans refund is an external operation; keep the request Processing until confirmation.
     const coreApi = midtransConfig.getCoreApi();
-    const response = await coreApi.refund(refund.transaction_id, {
-      refund_key: refund.refund_key,
-      amount: Number(refund.amount),
-      reason: refund.reason.slice(0, 255),
-    });
+
+    const response = await coreApi.transaction.refund(
+      refund.transaction_id,
+      {
+        refund_key: refund.refund_key,
+        amount: Number(refund.amount),
+        reason: refund.reason.slice(0, 255),
+      }
+    );
     await db.execute(
       `UPDATE refund_requests SET midtrans_refund_id=?, midtrans_response=? WHERE id=? AND status='processing'`,
       [response.refund_id || null, JSON.stringify(response), refundId]
@@ -155,11 +232,94 @@ async function reviewRefund(req, res) {
     if (connection) await connection.rollback().catch(() => {});
     if (error.code === "MIDTRANS_CONFIG_INVALID") return res.status(503).json({ success: false, message: "Konfigurasi Midtrans belum valid." });
     console.error("reviewRefund:", error.message);
-    if (action === "approve") await db.execute(
-      `UPDATE refund_requests SET status='failed', midtrans_response=? WHERE id=? AND status='processing'`,
-      [JSON.stringify({ message: error.message }), refundId]
-    ).catch(() => {});
+    if (action === "approve") {
+      await db.execute(
+        `UPDATE refund_requests SET status='failed', midtrans_response=? WHERE id=? AND status='processing'`,
+        [JSON.stringify({ message: error.message }), refundId]
+      ).catch(() => {});
+      await notifyRefundParties(refundId, "Refund Gagal Diproses", `Proses refund gagal: ${error.message}. Super Admin perlu memeriksa status transaksi sebelum mencoba ulang.`);
+      try { await notifyRole("super_admin", { title: "Refund Gagal Diproses", message: `Refund #${refundId} gagal diproses. Periksa status transaksi sebelum melakukan tindakan lanjutan.`, type: "cancellation" }); }
+      catch (notificationError) { console.error("Refund failure admin notification:", notificationError.message); }
+    }
     return res.status(400).json({ success: false, message: error.message || "Gagal memproses refund." });
+  } finally {
+    connection?.release();
+  }
+}
+
+// Super Admin confirms an already-executed manual bank refund.
+// This endpoint only records proof/reference; it does not transfer money.
+async function completeManualRefund(req, res) {
+  const refundId = Number(req.params.id);
+  const reference = String(req.body.transfer_reference || "").trim();
+  const note = String(req.body.note || "").trim();
+  if (!Number.isSafeInteger(refundId) || refundId <= 0) {
+    return res.status(400).json({ success: false, message: "ID refund tidak valid." });
+  }
+  if (!reference || !note) {
+    return res.status(400).json({ success: false, message: "Referensi transfer dan catatan konfirmasi wajib diisi." });
+  }
+
+  let connection;
+  try {
+    connection = await db.getConnection();
+    await connection.beginTransaction();
+    const [rows] = await connection.execute(
+      `SELECT rr.*, p.payment_type FROM refund_requests rr
+       JOIN payments p ON p.order_id=rr.order_id WHERE rr.id=? FOR UPDATE`, [refundId]
+    );
+    if (!rows.length) {
+      await connection.rollback();
+      return res.status(404).json({ success: false, message: "Pengajuan refund tidak ditemukan." });
+    }
+    const refund = rows[0];
+    if (refund.status !== "approved" || refund.refund_mode !== "manual" || String(refund.payment_type || "").toLowerCase() !== "echannel") {
+      await connection.rollback();
+      return res.status(409).json({ success: false, message: "Pengajuan ini bukan refund manual yang menunggu konfirmasi." });
+    }
+
+    await connection.execute(
+      `UPDATE refund_requests SET status='succeeded', manual_reference=?, manual_note=?, processed_at=NOW(), reviewed_by=COALESCE(reviewed_by, ?) WHERE id=? AND status='approved'`,
+      [reference, note, req.user.id, refundId]
+    );
+    await connection.execute(
+      `UPDATE tickets t JOIN refund_request_items ri ON ri.ticket_id=t.id
+       SET t.status='refunded' WHERE ri.refund_request_id=? AND t.status='valid'`, [refundId]
+    );
+    const [eventRows] = await connection.execute(
+      `SELECT e.id AS event_id, rr.order_id FROM refund_requests rr
+       JOIN refund_request_items ri ON ri.refund_request_id=rr.id
+       JOIN tickets t ON t.id=ri.ticket_id JOIN order_items oi ON oi.id=t.order_item_id
+       JOIN ticket_categories tc ON tc.id=oi.ticket_category_id JOIN events e ON e.id=tc.event_id
+       WHERE rr.id=? LIMIT 1`, [refundId]
+    );
+    if (eventRows.length) {
+      const [existingLedger] = await connection.execute(
+        `SELECT id FROM financial_ledger WHERE refund_request_id=? AND entry_type='refund' LIMIT 1`, [refundId]
+      );
+      if (!existingLedger.length) {
+        await connection.execute(
+          `INSERT INTO financial_ledger (event_id, order_id, refund_request_id, entry_type, amount, description)
+           VALUES (?, ?, ?, 'refund', ?, ?)`,
+          [eventRows[0].event_id, eventRows[0].order_id, refundId, -Number(refund.amount), `Refund manual terkonfirmasi ${refund.refund_key}; ref ${reference}`]
+        );
+      }
+    }
+    const [remaining] = await connection.execute(
+      `SELECT COUNT(*) AS total FROM tickets t JOIN order_items oi ON oi.id=t.order_item_id
+       WHERE oi.order_id=? AND t.status <> 'refunded'`, [refund.order_id]
+    );
+    if (Number(remaining[0].total) === 0) {
+      await connection.execute("UPDATE orders SET status='refunded' WHERE id=?", [refund.order_id]);
+      await connection.execute("UPDATE payments SET status='refunded' WHERE order_id=?", [refund.order_id]);
+    }
+    await connection.commit();
+    await notifyRefundParties(refundId, "Refund Berhasil", `Pengembalian dana telah dikonfirmasi selesai. Referensi: ${reference}`);
+    return res.json({ success: true, message: "Refund manual dicatat selesai berdasarkan konfirmasi transfer.", data: { status: "succeeded", transfer_reference: reference } });
+  } catch (error) {
+    if (connection) await connection.rollback().catch(() => {});
+    console.error("completeManualRefund:", error.message);
+    return res.status(500).json({ success: false, message: "Gagal mencatat konfirmasi refund manual." });
   } finally {
     connection?.release();
   }
@@ -203,10 +363,15 @@ async function syncRefundStatus(req, res) {
            JOIN ticket_categories tc ON tc.id=oi.ticket_category_id JOIN events e ON e.id=tc.event_id
            WHERE rr.id=? LIMIT 1`, [refundId]
         );
-        if (eventRows.length) await connection.execute(
-          `INSERT INTO financial_ledger (event_id, order_id, refund_request_id, entry_type, amount, description)
-           VALUES (?, ?, ?, 'refund', ?, ?)`, [eventRows[0].event_id, eventRows[0].order_id, refundId, -Number(refund.amount), `Refund berhasil ${refund.refund_key}`]
-        );
+        if (eventRows.length) {
+          const [existingLedger] = await connection.execute(
+            `SELECT id FROM financial_ledger WHERE refund_request_id=? AND entry_type='refund' LIMIT 1`, [refundId]
+          );
+          if (!existingLedger.length) await connection.execute(
+            `INSERT INTO financial_ledger (event_id, order_id, refund_request_id, entry_type, amount, description)
+             VALUES (?, ?, ?, 'refund', ?, ?)`, [eventRows[0].event_id, eventRows[0].order_id, refundId, -Number(refund.amount), `Refund berhasil ${refund.refund_key}`]
+          );
+        }
         const [remaining] = await connection.execute(
           `SELECT COUNT(*) AS total FROM tickets t JOIN order_items oi ON oi.id=t.order_item_id
            WHERE oi.order_id=? AND t.status <> 'refunded'`, [refund.order_id]
@@ -223,6 +388,7 @@ async function syncRefundStatus(req, res) {
     } finally {
       connection.release();
     }
+    await notifyRefundParties(refundId, "Refund Berhasil", "Midtrans telah mengonfirmasi pengembalian dana berhasil.");
     return res.json({ success: true, message: "Refund telah dikonfirmasi berhasil oleh Midtrans.", data: { status: "succeeded" } });
   } catch (error) {
     console.error("syncRefundStatus:", error.message);
@@ -230,4 +396,4 @@ async function syncRefundStatus(req, res) {
   }
 }
 
-module.exports = { createRefundRequest, getMyRefunds, getAdminRefunds, reviewRefund, syncRefundStatus };
+module.exports = { createRefundRequest, getMyRefunds, getAdminRefunds, reviewRefund, completeManualRefund, syncRefundStatus };

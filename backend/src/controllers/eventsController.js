@@ -927,6 +927,15 @@ async function updateEvent(req, res) {
       });
     }
 
+    if (String(events[0].status || "").toLowerCase() === "cancelled") {
+      await rollbackIfNeeded(connection, transactionStarted);
+      transactionStarted = false;
+      deleteUploadedFile(req);
+      return res.status(409).json({
+        message: "Konser yang sudah dibatalkan tidak dapat diedit.",
+      });
+    }
+
     const currentApproval =
       events[0].approval_status || events[0].status;
 
@@ -1119,8 +1128,42 @@ async function deleteEvent(req, res) {
       });
     }
 
-    // Soft-delete agar riwayat order/tiket tetap utuh, tetapi konser
-    // langsung hilang dari katalog Customer dan daftar Organizer.
+    if (String(events[0].status || "").toLowerCase() === "cancelled") {
+      await connection.rollback();
+      return res.status(409).json({
+        message: "Konser yang sudah Cancelled harus tetap disimpan untuk riwayat pembatalan dan refund.",
+      });
+    }
+
+    const [pendingCancellation] = await connection.execute(
+      `SELECT id FROM event_cancellation_requests
+       WHERE event_id = ? AND status IN ('pending', 'approved')
+       LIMIT 1`,
+      [id]
+    );
+    if (pendingCancellation.length) {
+      await connection.rollback();
+      return res.status(409).json({
+        message: "Konser memiliki pengajuan pembatalan yang masih diproses atau sudah disetujui. Konser tidak dapat dihapus.",
+      });
+    }
+
+    // Never delete/archive a concert that already has orders. Use Request Cancellation
+    // instead so the event, order, payment, ticket and refund audit trail stays visible.
+    const [orderRows] = await connection.execute(
+      `SELECT COUNT(DISTINCT o.id) AS total_orders
+       FROM orders o JOIN order_items oi ON oi.order_id=o.id
+       JOIN ticket_categories tc ON tc.id=oi.ticket_category_id
+       WHERE tc.event_id=?`, [id]
+    );
+    if (Number(orderRows[0]?.total_orders || 0) > 0) {
+      await connection.rollback();
+      return res.status(409).json({
+        message: "Konser sudah memiliki pesanan. Jangan hapus konser; gunakan Request Cancellation agar riwayat transaksi dan proses refund tetap terjaga.",
+      });
+    }
+
+    // Soft-delete is only available for concerts without any orders.
     await connection.execute(
       `UPDATE events
        SET deleted_at = CURRENT_TIMESTAMP,
@@ -1434,6 +1477,8 @@ async function publishEvent(req, res) {
     const [events] = await db.execute(
       `SELECT
          id,
+         status,
+         deleted_at,
          approval_status,
          publication_status,
          sales_start_at,
@@ -1452,6 +1497,15 @@ async function publishEvent(req, res) {
     }
 
     const event = events[0];
+
+    if (String(event.status || "").toLowerCase() === "cancelled") {
+      return res.status(409).json({
+        message: "Konser yang sudah dibatalkan tidak dapat dipublikasikan kembali.",
+      });
+    }
+    if (event.deleted_at) {
+      return res.status(410).json({ message: "Konser ini sudah diarsipkan dan tidak dapat dipublikasikan." });
+    }
 
     if (event.approval_status !== "approved") {
       return res.status(400).json({
@@ -1514,7 +1568,9 @@ async function publishEvent(req, res) {
          updated_at = CURRENT_TIMESTAMP
        WHERE id = ?
          AND organizer_id = ?
-         AND approval_status = 'approved'`,
+         AND approval_status = 'approved'
+         AND status <> 'cancelled'
+         AND deleted_at IS NULL`,
       [id, req.user.id]
     );
 
@@ -1552,6 +1608,7 @@ async function moveEventToDraft(req, res) {
          AND organizer_id = ?
          AND approval_status = 'approved'
          AND publication_status = 'published'
+         AND status <> 'cancelled'
          AND deleted_at IS NULL`,
       [id, req.user.id]
     );
@@ -1596,7 +1653,9 @@ async function unpublishEvent(req, res) {
        WHERE id = ?
          AND organizer_id = ?
          AND approval_status = 'approved'
-         AND publication_status = 'published'`,
+         AND publication_status = 'published'
+         AND status <> 'cancelled'
+         AND deleted_at IS NULL`,
       [id, req.user.id]
     );
 
@@ -1761,6 +1820,8 @@ function paymentLabel(type, bank) {
 function getDisplayStatus(row) {
   const now = Date.now();
 
+  // Cancellation is terminal and must be displayed before publication state.
+  if (String(row.status || "").toLowerCase() === "cancelled") return "Cancelled";
   if (row.approval_status === "rejected") return "Rejected";
   if (row.approval_status === "revision_required") return "Revision";
   if (row.approval_status !== "approved") return "Pending";
@@ -1790,6 +1851,7 @@ async function fetchConcertRows(organizerId, limit) {
        e.end_date,
        e.sales_start_at,
        e.sales_end_at,
+       e.status,
        e.approval_status,
        e.publication_status,
        v.name AS venue_name,
@@ -1846,6 +1908,7 @@ async function fetchConcertRows(organizerId, limit) {
     quota: Number(row.quota),
     sold: Number(row.sold),
     revenue: Number(row.revenue),
+    status: row.status,
     approval_status: row.approval_status,
     publication_status: row.publication_status,
     display_status: getDisplayStatus(row),
@@ -2242,6 +2305,7 @@ const ADMIN_PAID_FROM = `
 function getAdminDisplayStatus(row) {
   const now = Date.now();
 
+  if (String(row.status || "").toLowerCase() === "cancelled") return "Cancelled";
   if (row.approval_status === "rejected") return "Rejected";
   if (row.approval_status === "revision_required") return "Revision";
   if (row.approval_status !== "approved") return "Pending";
@@ -2266,6 +2330,7 @@ async function fetchAdminRecentConcerts(limit = 30) {
        e.poster_url,
        e.start_date,
        e.end_date,
+       e.status,
        e.approval_status,
        e.publication_status,
        e.created_at,

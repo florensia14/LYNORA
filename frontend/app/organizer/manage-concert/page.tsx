@@ -361,9 +361,10 @@ const STATUS_STYLE = {
   Pending: "bg-[#4A3A17] text-[#FBBF24]",
   Rejected: "bg-[#4B1D2B] text-[#FB7185]",
   Completed: "bg-[#27304F] text-slate-300",
+  Cancelled: "bg-[#4B1D2B] text-[#FB7185]",
 };
 
-const STATUSES = ["Published", "Ongoing", "Draft", "Pending", "Rejected", "Completed"];
+const STATUSES = ["Published", "Ongoing", "Draft", "Pending", "Rejected", "Completed", "Cancelled"];
 
 /* ------------------------------------------------------------------ */
 /* API CONFIG  (adjust endpoints & fields to match your backend)       */
@@ -401,6 +402,7 @@ function formatDate(value) {
 
 function normalizeStatus(value) {
   const v = String(value || "").toLowerCase();
+  if (v === "cancelled" || v === "canceled") return "Cancelled";
   if (v === "published" || v === "active") return "Published";
   if (v === "ongoing") return "Ongoing";
   if (v === "pending") return "Pending";
@@ -442,7 +444,7 @@ function normalizeConcert(raw) {
     sold: Number(raw.sold || 0),
     capacity: Number(raw.quota || 0),
     revenue: Number(raw.revenue || 0), // full rupiah amount
-    status: normalizeStatus(raw.display_status || raw.status),
+    status: normalizeStatus(raw.status === "cancelled" ? "cancelled" : (raw.display_status || raw.status)),
     approvalStatus: raw.approval_status || "",
     publicationStatus: raw.publication_status || "",
   };
@@ -534,13 +536,13 @@ function FilterSelect({ icon, value, onChange, children, label }) {
   );
 }
 
-function RowMenu({ concert, onDelete, onToggleDraft, busy }) {
+function RowMenu({ concert, onDelete, onToggleDraft, onRequestCancellation, busy }) {
   const [open, setOpen] = useState(false);
   const [position, setPosition] = useState({ top: 0, left: 0 });
   const buttonRef = useRef(null);
   const menuRef = useRef(null);
 
-  const canTogglePublication = concert.approvalStatus === "approved";
+  const canTogglePublication = concert.approvalStatus === "approved" && concert.status !== "Cancelled";
   const isDraft = concert.publicationStatus !== "published";
 
   useEffect(() => {
@@ -552,7 +554,7 @@ function RowMenu({ concert, onDelete, onToggleDraft, busy }) {
 
       const rect = button.getBoundingClientRect();
       const menuWidth = 176;
-      const menuHeight = canTogglePublication ? 176 : 136;
+      const menuHeight = canTogglePublication ? 216 : 176;
       const gap = 8;
       const spaceBelow = window.innerHeight - rect.bottom;
       const top = spaceBelow >= menuHeight + gap
@@ -632,17 +634,29 @@ function RowMenu({ concert, onDelete, onToggleDraft, busy }) {
                 {busy ? "Please wait..." : isDraft ? "Publish" : "Move to Draft"}
               </button>
             )}
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                setOpen(false);
-                onDelete(concert);
-              }}
-              className="w-full rounded-lg px-3 py-2 text-left text-xs text-rose-400 transition hover:bg-rose-500/10"
-            >
-              Delete Concert
-            </button>
+            {concert.publicationStatus === "published" && concert.status !== "Cancelled" && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => { setOpen(false); onRequestCancellation(concert); }}
+                className="w-full rounded-lg px-3 py-2 text-left text-xs text-rose-300 transition hover:bg-rose-500/10"
+              >
+                Request Cancellation
+              </button>
+            )}
+            {concert.status !== "Cancelled" && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setOpen(false);
+                  onDelete(concert);
+                }}
+                className="w-full rounded-lg px-3 py-2 text-left text-xs text-rose-400 transition hover:bg-rose-500/10"
+              >
+                Delete Concert
+              </button>
+            )}
           </div>
         </>,
         document.body
@@ -666,7 +680,7 @@ function RowMenu({ concert, onDelete, onToggleDraft, busy }) {
   );
 }
 
-function ConcertRow({ concert, onDelete, onEdit, onToggleDraft, busy }) {
+function ConcertRow({ concert, onDelete, onEdit, onToggleDraft, onRequestCancellation, busy }) {
   const percent = concert.capacity
     ? Math.min(100, Math.round((concert.sold / concert.capacity) * 1000) / 10)
     : 0;
@@ -750,14 +764,16 @@ function ConcertRow({ concert, onDelete, onEdit, onToggleDraft, busy }) {
       {/* ACTIONS */}
       <td className="px-4 py-3.5">
         <div className="flex items-center justify-center gap-3 text-white">
-          <button
-            type="button"
-            onClick={() => onEdit(concert)}
-            aria-label={`Edit ${concert.title}`}
-            className="transition hover:opacity-80"
-          >
-            <EditIcon className="h-[18px] w-[18px]" />
-          </button>
+          {concert.status !== "Cancelled" && (
+            <button
+              type="button"
+              onClick={() => onEdit(concert)}
+              aria-label={`Edit ${concert.title}`}
+              className="transition hover:opacity-80"
+            >
+              <EditIcon className="h-[18px] w-[18px]" />
+            </button>
+          )}
           <Link
             href={`/organizer/manage-concert/${concert.id}`}
             aria-label={`View ${concert.title}`}
@@ -765,7 +781,7 @@ function ConcertRow({ concert, onDelete, onEdit, onToggleDraft, busy }) {
           >
             <EyeIcon className="h-[18px] w-[18px]" />
           </Link>
-          <RowMenu concert={concert} onDelete={onDelete} onToggleDraft={onToggleDraft} busy={busy} />
+          <RowMenu concert={concert} onDelete={onDelete} onToggleDraft={onToggleDraft} onRequestCancellation={onRequestCancellation} busy={busy} />
         </div>
       </td>
     </tr>
@@ -785,6 +801,9 @@ function ManageConcertContent() {
   const [error, setError] = useState("");
   const [reloadKey, setReloadKey] = useState(0);
   const [toDelete, setToDelete] = useState(null);
+  const [cancellationConcert, setCancellationConcert] = useState(null);
+  const [cancellationReason, setCancellationReason] = useState("");
+  const [cancellationBusy, setCancellationBusy] = useState(false);
   const [showAddConcert, setShowAddConcert] = useState(false);
   const [editingConcert, setEditingConcert] = useState(null);
   const [deleting, setDeleting] = useState(false);
@@ -848,6 +867,27 @@ function ManageConcertContent() {
     } finally {
       setDeleting(false);
     }
+  }
+
+  async function submitCancellationRequest(event) {
+    event.preventDefault();
+    if (!cancellationConcert || cancellationReason.trim().length < 10) return;
+    setCancellationBusy(true);
+    try {
+      const res = await fetch(`${API_ORIGIN}/api/events/${cancellationConcert.id}/cancellation-request`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...authHeaders() },
+        body: JSON.stringify({ reason: cancellationReason.trim() }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.message || "Gagal mengajukan pembatalan.");
+      window.alert(body.message || "Permintaan pembatalan dikirim ke Super Admin.");
+      setCancellationConcert(null);
+      setCancellationReason("");
+      setReloadKey((key) => key + 1);
+    } catch (err) {
+      window.alert(err.message || "Gagal mengajukan pembatalan.");
+    } finally { setCancellationBusy(false); }
   }
 
   async function toggleDraft(concert) {
@@ -1055,6 +1095,7 @@ function ManageConcertContent() {
                     onDelete={setToDelete}
                     onEdit={setEditingConcert}
                     onToggleDraft={toggleDraft}
+                    onRequestCancellation={setCancellationConcert}
                     busy={publicationBusyId === c.id}
                   />
                 ))
@@ -1122,6 +1163,21 @@ function ManageConcertContent() {
             setReloadKey((key) => key + 1);
           }}
         />
+      )}
+
+      {/* EO cancellation request: this does not delete the event or refund payments. */}
+      {cancellationConcert && (
+        <div role="dialog" aria-modal="true" aria-label="Request concert cancellation" className="fixed inset-0 z-[70] flex items-center justify-center bg-black/70 px-4">
+          <form onSubmit={submitCancellationRequest} className="w-full max-w-lg space-y-4 rounded-2xl border border-white/10 bg-[#17213C] p-5 shadow-2xl">
+            <div><h3 className="text-base font-bold text-white">Request Cancellation</h3><p className="mt-1 text-xs text-slate-400">{cancellationConcert.title}</p></div>
+            <p className="text-xs leading-relaxed text-slate-300">Permintaan akan diperiksa Super Admin. Konser dan transaksi tidak dihapus. Jika disetujui, penjualan dihentikan dan customer terdampak akan diberi notifikasi untuk proses refund.</p>
+            <label className="block text-xs font-semibold text-slate-200">Reason for cancellation
+              <textarea required minLength={10} rows={5} value={cancellationReason} onChange={(e) => setCancellationReason(e.target.value)} placeholder="Explain the reason (e.g. artist illness, venue issue, force majeure)..." className="mt-2 w-full rounded-lg border border-white/10 bg-[#0B1122] p-3 text-sm text-white outline-none focus:border-violet-400" />
+            </label>
+            <p className="text-[11px] text-slate-400">Minimal 10 karakter. Customer yang sudah membayar akan menerima notifikasi setelah pembatalan disetujui.</p>
+            <div className="flex justify-end gap-2"><button type="button" disabled={cancellationBusy} onClick={() => { setCancellationConcert(null); setCancellationReason(""); }} className="rounded-lg border border-white/10 px-4 py-2 text-xs text-slate-200">Cancel</button><button disabled={cancellationBusy || cancellationReason.trim().length < 10} className="rounded-lg bg-rose-600 px-4 py-2 text-xs font-bold text-white disabled:opacity-50">{cancellationBusy ? "Submitting..." : "Submit Request"}</button></div>
+          </form>
+        </div>
       )}
 
       {/* DELETE CONFIRMATION */}

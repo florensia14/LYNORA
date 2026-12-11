@@ -30,6 +30,7 @@ const {
 const authenticateToken = require("../middlewares/authMiddleware");
 const authorizeRoles = require("../middlewares/authorizeRoles");
 const upload = require("../middlewares/uploadMiddleware");
+const cancellations = require("../controllers/cancellationsController");
 
 const router = express.Router();
 
@@ -100,6 +101,11 @@ router.get(
   getAdminConcerts
 );
 
+// Cancellation monitoring and review routes.
+router.get("/organizer/cancellations", authenticateToken, authorizeRoles("organizer"), cancellations.getOrganizerCancellations);
+router.get("/admin/cancellations", authenticateToken, authorizeRoles("super_admin"), cancellations.getAdminCancellations);
+router.patch("/admin/cancellations/:id/review", authenticateToken, authorizeRoles("super_admin"), cancellations.reviewCancellation);
+
 // ======================================================
 // CUSTOMER: DETAIL
 // ======================================================
@@ -128,7 +134,15 @@ router.put(
   updateEvent
 );
 
-// Hapus konser.
+// EO mengajukan pembatalan konser yang sudah dipublikasikan.
+router.post(
+  "/:id/cancellation-request",
+  authenticateToken,
+  authorizeRoles("organizer"),
+  cancellations.requestCancellation
+);
+
+// Hapus konser (khusus data yang memang boleh dihapus; transaksi tetap dilindungi).
 router.delete(
   "/:id",
   authenticateToken,

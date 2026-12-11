@@ -13,7 +13,7 @@ const getMyTickets = async (req, res) => {
         t.id AS ticket_id,
         t.ticket_code,
         t.qr_token,
-        t.status AS ticket_status,
+        CASE WHEN e.status = 'cancelled' THEN 'cancelled' ELSE t.status END AS ticket_status,
         t.issued_at,
         o.id AS order_id,
         o.order_code,
@@ -208,6 +208,7 @@ const organizerCheckIn = async (req, res) => {
         e.id AS event_id,
         e.name AS event_name,
         e.organizer_id,
+        e.status AS event_status,
         o.status AS order_status,
         u.name AS attendee_name
       FROM tickets t
@@ -239,6 +240,14 @@ const organizerCheckIn = async (req, res) => {
       return res.status(400).json({
         success: false,
         message: "Tiket ini bukan untuk konser yang sedang dipilih.",
+      });
+    }
+
+    if (String(ticket.event_status || "").toLowerCase() === "cancelled") {
+      await connection.rollback();
+      return res.status(409).json({
+        success: false,
+        message: "Konser telah dibatalkan. Tiket ini tidak dapat digunakan untuk check-in.",
       });
     }
 

@@ -283,6 +283,33 @@ function OrderCard({
   refundHistory: ApiRefund[];
 }) {
   const status = statusKey(order.status);
+  // The order remains Paid when a refund is rejected; show refund status separately.
+  const latestRefund = [...refundHistory].sort(
+    (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime() || b.id - a.id
+  )[0];
+  const hasRefundableTickets = (order.tickets || []).some((ticket) =>
+    ticket.status === "valid" &&
+    !refundHistory.some((refund) =>
+      ["pending", "approved", "processing", "succeeded"].includes(refund.status) &&
+      (refund.ticket_codes || "").split(", ").includes(ticket.ticket_code)
+    )
+  );
+  const refundStatusLabel: Record<ApiRefund["status"], string> = {
+    pending: "Refund Pending",
+    approved: "Refund Approved",
+    rejected: "Refund Rejected",
+    processing: "Refund Processing",
+    succeeded: "Refund Succeeded",
+    failed: "Refund Failed",
+  };
+  const refundStatusClass: Record<ApiRefund["status"], string> = {
+    pending: "border-amber-400/30 bg-amber-400/10 text-amber-300",
+    approved: "border-sky-400/30 bg-sky-400/10 text-sky-300",
+    rejected: "border-rose-400/30 bg-rose-400/10 text-rose-300",
+    processing: "border-violet-400/30 bg-violet-400/10 text-violet-300",
+    succeeded: "border-emerald-400/30 bg-emerald-400/10 text-emerald-300",
+    failed: "border-rose-400/30 bg-rose-400/10 text-rose-300",
+  };
 
   // Convert backend poster path into a usable image URL.
   const posterSrc = order.poster_url
@@ -327,6 +354,11 @@ function OrderCard({
             </p>
 
             <div className="mt-2 flex flex-wrap gap-1.5">
+              {order.event_cancelled && (
+                <span className="rounded-full border border-rose-400/30 bg-rose-500/10 px-2 py-1 text-[9px] font-bold text-rose-300">
+                  CONCERT CANCELLED
+                </span>
+              )}
               <span className="rounded-full border border-[#8B5CF6]/30 bg-[#8B5CF6]/10 px-2 py-0.5 text-[8px] font-semibold text-[#B9A4FF]">
                 E-Ticket
               </span>
@@ -382,9 +414,14 @@ function OrderCard({
               Awaiting Payment
             </span>
           )}
-          {status === "paid" && (
+          {latestRefund && (
+            <span className={`rounded-full border px-3 py-1.5 text-[9px] font-bold ${refundStatusClass[latestRefund.status]}`}>
+              {refundStatusLabel[latestRefund.status]}
+            </span>
+          )}
+          {status === "paid" && hasRefundableTickets && (
             <button type="button" onClick={onRequestRefund} className="rounded-md border border-[#F5C56C]/40 bg-[#F5C56C]/10 px-3 py-1.5 text-[9px] font-bold text-[#F5C56C] hover:bg-[#F5C56C]/20">
-              Request Refund
+              {latestRefund?.status === "rejected" ? "Request Again" : "Request Refund"}
             </button>
           )}
 
@@ -418,8 +455,17 @@ function OrderCard({
               <div className="space-y-2">
                 {refundHistory.map((refund) => (
                   <div key={refund.id} className="flex flex-wrap items-center justify-between gap-2 text-[10px]">
-                    <div><p className="font-semibold text-white">{refund.ticket_codes || refund.order_code}</p><p className="text-[#AAB0C5]">{refund.reason}</p></div>
-                    <div className="text-right"><p className="font-bold text-[#A78BFA]">{formatCurrency(Number(refund.amount))}</p><p className="capitalize text-[#AAB0C5]">{refund.status}</p></div>
+                    <div className="min-w-0 flex-1">
+                      <p className="font-semibold text-white">{refund.ticket_codes || refund.order_code}</p>
+                      <p className="text-[#AAB0C5]">{refund.reason}</p>
+                      {refund.status === "rejected" && refund.rejection_reason && (
+                        <p className="mt-1 text-rose-300">Rejection reason: {refund.rejection_reason}</p>
+                      )}
+                    </div>
+                    <div className="text-right">
+                      <p className="font-bold text-[#A78BFA]">{formatCurrency(Number(refund.amount))}</p>
+                      <p className={`mt-1 inline-flex rounded-full border px-2 py-0.5 capitalize ${refundStatusClass[refund.status]}`}>{refundStatusLabel[refund.status]}</p>
+                    </div>
                   </div>
                 ))}
               </div>

@@ -46,7 +46,9 @@ function statusLabel(concert) {
   const approval = String(concert.approval_status || "").toLowerCase();
   const publication = String(concert.publication_status || "").toLowerCase();
   const display = String(concert.display_status || "").toLowerCase();
+  const eventStatus = String(concert.status || "").toLowerCase();
 
+  if (eventStatus === "cancelled" || display === "cancelled") return "Cancelled";
   if (approval === "rejected" || display === "rejected") return "Rejected";
   if (approval === "revision_required" || display === "revision") return "Revision Required";
   if (approval !== "approved") return "Pending Review";
@@ -58,7 +60,7 @@ function statusLabel(concert) {
 
 function StatusBadge({ children }) {
   const value = String(children).toLowerCase();
-  const color = value.includes("reject")
+  const color = value.includes("reject") || value === "cancelled"
     ? "border-rose-400/20 bg-rose-500/10 text-rose-300"
     : value.includes("pending") || value.includes("revision")
       ? "border-amber-400/20 bg-amber-500/10 text-amber-300"
@@ -357,13 +359,15 @@ export default function OrganizerConcertDetailPage() {
               <div className="flex items-center justify-between gap-3"><span className="text-xs text-slate-400">Approval</span><StatusBadge>{concert.approval_status || "Pending"}</StatusBadge></div>
               <div className="flex items-center justify-between gap-3"><span className="text-xs text-slate-400">Publication</span><StatusBadge>{concert.publication_status || "Draft"}</StatusBadge></div>
               <div className="border-t border-white/[0.07] pt-3 text-xs leading-5 text-slate-500">
-                {String(concert.approval_status).toLowerCase() === "rejected"
-                  ? "This concert was rejected. Review the feedback in your concert workflow before making changes."
-                  : String(concert.approval_status).toLowerCase() !== "approved"
-                    ? "This concert is waiting for Super Admin review and is not visible to customers yet."
-                    : String(concert.publication_status).toLowerCase() === "published"
-                      ? "This concert is approved and published for customers."
-                      : "This concert is approved but currently saved as a draft."}
+                {String(concert.status || "").toLowerCase() === "cancelled"
+                  ? "This concert was officially cancelled by Super Admin. It cannot be published, edited, or sold again. Existing orders remain available in customer purchase history."
+                  : String(concert.approval_status).toLowerCase() === "rejected"
+                    ? "This concert was rejected. Review the feedback in your concert workflow before making changes."
+                    : String(concert.approval_status).toLowerCase() !== "approved"
+                      ? "This concert is waiting for Super Admin review and is not visible to customers yet."
+                      : String(concert.publication_status).toLowerCase() === "published"
+                        ? "This concert is approved and published for customers."
+                        : "This concert is approved but currently saved as a draft."}
               </div>
             </div>
           </Section>
@@ -372,7 +376,9 @@ export default function OrganizerConcertDetailPage() {
 
       <div className="flex flex-wrap justify-end gap-2">
         <Link href="/organizer/manage-concert" className="rounded-xl border border-white/10 bg-[#151D38] px-4 py-2.5 text-xs font-semibold text-slate-300 hover:bg-white/5">Back</Link>
-        <Link href={`/organizer/manage-tickets?concert=${concert.id}`} className="rounded-xl bg-gradient-to-r from-[#8B5CF6] to-[#5456DE] px-4 py-2.5 text-xs font-bold text-white hover:brightness-110">Manage Tickets</Link>
+        {String(concert.status || "").toLowerCase() !== "cancelled" && (
+          <Link href={`/organizer/manage-tickets?concert=${concert.id}`} className="rounded-xl bg-gradient-to-r from-[#8B5CF6] to-[#5456DE] px-4 py-2.5 text-xs font-bold text-white hover:brightness-110">Manage Tickets</Link>
+        )}
       </div>
     </main>
   );

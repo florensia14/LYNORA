@@ -244,7 +244,9 @@ async function createPayoutRequest(req, res) {
 async function reviewPayout(req, res) {
   const payoutId = Number(req.params.id);
   const status = String(req.body.status || "").toLowerCase();
+  const reviewNote = String(req.body.review_note || "").trim();
   if (!payoutId || !["approved", "rejected", "processing", "paid", "failed"].includes(status)) return res.status(400).json({ success: false, message: "Status payout tidak valid." });
+  if (status === "rejected" && !reviewNote) return res.status(400).json({ success: false, message: "Alasan penolakan payout wajib diisi." });
   try {
     const [currentRows] = await db.execute("SELECT status FROM organizer_payouts WHERE id=?", [payoutId]);
     if (!currentRows.length) return res.status(404).json({ success: false, message: "Pengajuan tidak ditemukan." });
@@ -255,7 +257,7 @@ async function reviewPayout(req, res) {
       `UPDATE organizer_payouts SET status=?,reviewed_by=?,reviewed_at=NOW(),review_note=?,
        transfer_reference=?,paid_at=IF(?='paid',NOW(),paid_at)
        WHERE id=? AND status=?`,
-      [status, req.user.id, req.body.review_note || null, req.body.transfer_reference || null, status, payoutId, current]
+      [status, req.user.id, reviewNote || null, req.body.transfer_reference || null, status, payoutId, current]
     );
     if (!result.affectedRows) return res.status(404).json({ success: false, message: "Pengajuan tidak ditemukan atau sudah final." });
     return res.json({ success: true, message: `Status payout diperbarui menjadi ${status}.` });

@@ -3,7 +3,7 @@ import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { getCustomerSidebarCollapsed, initializeCustomerSidebarPreference, setCustomerSidebarCollapsed, subscribeCustomerSidebar } from "@/lib/customer-sidebar-state";
+import { initializeCustomerSidebarPreference, setCustomerSidebarCollapsed, subscribeCustomerSidebar } from "@/lib/customer-sidebar-state";
 
 type Role = "customer" | "organizer" | "super_admin";
 
@@ -388,7 +388,9 @@ function SidebarContent({
   const from = searchParams.get("from");
   const [user, setUser] = useState<SidebarUser | null>(null);
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [collapsed, setCollapsed] = useState(getCustomerSidebarCollapsed);
+  // Keep the initial state identical on the server and first client render.
+  // Saved preference is restored in the effect below after hydration.
+  const [collapsed, setCollapsed] = useState(false);
   useEffect(() => {
     setCollapsed(initializeCustomerSidebarPreference());
     const unsubscribe = subscribeCustomerSidebar(setCollapsed);

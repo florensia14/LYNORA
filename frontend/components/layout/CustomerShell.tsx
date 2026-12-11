@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import Sidebar from "@/components/layout/Sidebar";
-import { getCustomerSidebarCollapsed, initializeCustomerSidebarPreference, subscribeCustomerSidebar } from "@/lib/customer-sidebar-state";
+import { initializeCustomerSidebarPreference, subscribeCustomerSidebar } from "@/lib/customer-sidebar-state";
 import { API_URL, imageUrl, type User } from "@/lib/customer";
 
 type CustomerUser = User & { photo_version?: number };
@@ -178,7 +178,8 @@ export default function CustomerShell({
   children,
 }: CustomerShellProps) {
   const router = useRouter();
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(getCustomerSidebarCollapsed);
+  // Match the server render; restore the saved sidebar preference after hydration.
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
 
   useEffect(() => {
   const initialValue = initializeCustomerSidebarPreference();
