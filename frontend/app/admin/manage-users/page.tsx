@@ -36,7 +36,6 @@ const ICONS = {
   approve: "/icons/check (3).png",
   reject: "/icons/close.png",
   edit: "/icons/edit.png",
-  delete: "/icons/bin.png",
 };
 
 const EMPTY_FORM: UserForm = {
@@ -76,7 +75,6 @@ export default function ManageUsersPage() {
 
   const [showAdd, setShowAdd] = useState(false);
   const [editingUser, setEditingUser] = useState<UserRow | null>(null);
-  const [deletingUser, setDeletingUser] = useState<UserRow | null>(null);
   const [decision, setDecision] = useState<{ user: UserRow; action: "approved" | "rejected" } | null>(null);
   const [selectedRole, setSelectedRole] = useState<"customer" | "organizer">("customer");
   const [form, setForm] = useState<UserForm>(EMPTY_FORM);
@@ -229,23 +227,6 @@ export default function ManageUsersPage() {
     } finally { setSaving(false); }
   }
 
-  async function deleteUser() {
-    if (!deletingUser) return;
-    setSaving(true); setError("");
-    try {
-      const response = await fetch(`${API_ORIGIN}/api/auth/admin/users/${deletingUser.id}`, {
-        method: "DELETE", headers: authHeaders(),
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.message || "Gagal menghapus pengguna.");
-      setNotice("Pengguna berhasil dihapus.");
-      setDeletingUser(null);
-      await loadUsers();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Gagal menghapus pengguna.");
-    } finally { setSaving(false); }
-  }
-
   return (
     <div className="min-w-0 space-y-5 text-white">
       <AdminPageHero
@@ -299,7 +280,6 @@ export default function ManageUsersPage() {
                       </>}
                       {user.role !== "super_admin" && <>
                         <IconButton title="Edit user" icon={ICONS.edit} onClick={() => openEdit(user)} tone="neutral" />
-                        <IconButton title="Delete user" icon={ICONS.delete} onClick={() => setDeletingUser(user)} tone="danger" />
                       </>}
                       {user.role === "super_admin" && <span className="text-xs text-slate-500">Protected</span>}
                     </div></td>
@@ -347,15 +327,6 @@ export default function ManageUsersPage() {
         onConfirm={() => void submitDecision()}
       />}
 
-      {deletingUser && <ConfirmModal
-        title="Delete User?"
-        description={`Are you sure you want to delete ${deletingUser.name}? This action cannot be undone. If this account is linked to transaction records, the system will prevent deletion.`}
-        confirmLabel="OK, Delete"
-        tone="danger"
-        saving={saving}
-        onCancel={() => setDeletingUser(null)}
-        onConfirm={() => void deleteUser()}
-      />}
     </div>
   );
 }
